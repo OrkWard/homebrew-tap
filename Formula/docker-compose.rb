@@ -2,13 +2,15 @@ class DockerCompose < Formula
   desc "Isolated development environments using Docker"
   homepage "https://docs.docker.com/compose/"
   # Private fork, `git archive` of git.lan:docker-compose, served next to the bottles.
-  url "https://s3.orkward.dev/src/docker-compose-5.7.1.tar.gz"
-  sha256 "4d34a7ec2b24bfd3908c1143bf22eba885c8d084f2be0fcbff1b5b776bc50ffd"
+  url "https://s3.orkward.dev/src/docker-compose-5.7.1-1.tar.gz"
+  version "5.7.1"
+  sha256 "9196c271f310bfa33e5b7da3f465855f8456a1f338104c472ecaef945005ed0c"
   license "Apache-2.0"
+  revision 1
 
   bottle do
     root_url "https://s3.orkward.dev/bottles"
-    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "93ba4d385603db696c4eb114ee9ef8c9f967100333f249a008edae2c8f1c2a41"
+    sha256 cellar: :any_skip_relocation, arm64_golden_gate: "6b13e99a1b8e672fb78ea2f165e78dfa61ba34b0ac85e95151efaebc84e34388"
   end
 
   depends_on "go" => :build
