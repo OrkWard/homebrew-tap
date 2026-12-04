@@ -83,9 +83,10 @@ jobs:
       - name: Tap
         run: |
           brew tap --custom-remote orkward/tap "$GITHUB_WORKSPACE"
-          brew trust --tap orkward/tap
           git -C "$(brew --repository orkward/tap)" remote set-url origin \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # Trust is keyed by the tap's remote, so set it after the remote.
+          brew trust --tap orkward/tap
 
       - name: Update formula
         if: inputs.tag != ''
