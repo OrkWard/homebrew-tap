@@ -1,5 +1,17 @@
 name: Publish bottle
 
+# Builds a formula's bottles on GitHub macOS runners, uploads them with mc and
+# commits the formula with its bottle block to the selected branch.
+#
+# With a tag, the formula is bumped to it first. Without one, the formula is
+# bottled as committed: use that for a new formula (commit it without a bottle
+# block first) or to add bottles for more macOS versions to the current release.
+#
+# Repository variables: BOTTLE_ROOT (where bottles are served from; it ends up
+# in the bottle block), BOTTLE_TARGET (mc alias and bucket, e.g. vmiss/bottles)
+# and MINIO_ENDPOINT (the server behind that alias).
+# Repository secrets: MINIO_ACCESS_KEY and MINIO_SECRET_KEY.
+
 on:
   workflow_dispatch:
     inputs:
@@ -8,8 +20,19 @@ on:
         required: true
         type: string
       tag:
-        description: Upstream tag (for example, v1.4.3)
-        required: true
+        description: Upstream tag to bump to (for example, v1.4.3); empty bottles the formula as committed
+        required: false
+        default: ""
+        type: string
+      revision:
+        description: Commit of the tag; git-sourced formulae only
+        required: false
+        default: ""
+        type: string
+      runners:
+        description: JSON list of macOS runners; each builds one bottle
+        required: false
+        default: '["macos-15", "macos-26"]'
         type: string
 
 permissions:
@@ -19,37 +42,143 @@ concurrency:
   group: bump-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  PACKAGE: ${{ inputs.package }}
+  TAG: ${{ inputs.tag }}
+  REVISION: ${{ inputs.revision }}
+  RUNNERS: ${{ inputs.runners }}
+  BOTTLE_ROOT: ${{ vars.BOTTLE_ROOT }}
+  BOTTLE_TARGET: ${{ vars.BOTTLE_TARGET }}
+  HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+
 jobs:
-  bump:
+  formula:
     if: startsWith(github.ref, 'refs/heads/')
-    runs-on: macos-latest
-    env:
-      PACKAGE: ${{ inputs.package }}
-      TAG: ${{ inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
-      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      BOTTLE_ROOT: ${{ vars.BOTTLE_ROOT }}
-      BOTTLE_TARGET: ${{ vars.BOTTLE_TARGET }}
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
 
       - name: Validate inputs
-        shell: bash
         run: |
           [[ "$PACKAGE" =~ ^[a-z0-9][a-z0-9+@._-]*$ ]] || { echo "Invalid package name" >&2; exit 1; }
-          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+/-]*$ ]] || { echo "Invalid tag" >&2; exit 1; }
           test -f "Formula/$PACKAGE.rb"
-          git check-ref-format "refs/tags/$TAG"
+          if [ -n "$TAG" ]; then
+            [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+/-]*$ ]] || { echo "Invalid tag" >&2; exit 1; }
+            git check-ref-format "refs/tags/$TAG"
+          fi
+          if [ -n "$REVISION" ]; then
+            [ -n "$TAG" ] || { echo "revision needs a tag" >&2; exit 1; }
+            [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid revision" >&2; exit 1; }
+            grep -q 'using: :git' "Formula/$PACKAGE.rb" ||
+              { echo "$PACKAGE is sourced from a tarball; revision does not apply" >&2; exit 1; }
+          fi
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^macos-[0-9a-z.-]+$"))' \
+            <<<"$RUNNERS" >/dev/null || { echo "Invalid runners" >&2; exit 1; }
+          : "${BOTTLE_ROOT:?Missing BOTTLE_ROOT variable}"
+          : "${BOTTLE_TARGET:?Missing BOTTLE_TARGET variable}"
 
-      - name: Install recipe tools and tap
+      - name: Tap
         run: |
-          brew install fish just minio-mc
           brew tap --custom-remote orkward/tap "$GITHUB_WORKSPACE"
           git -C "$(brew --repository orkward/tap)" remote set-url origin \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+
+      - name: Update formula
+        if: inputs.tag != ''
+        run: |
+          # Formulae sourced from a tarball (e.g. the src bucket) have the version
+          # in their URL replaced by the tag; upload that tarball first.
+          args=(--write-only --no-audit)
+          if grep -q 'using: :git' "Formula/$PACKAGE.rb"; then
+            args+=(--tag="$TAG")
+            if [ -n "$REVISION" ]; then args+=(--revision="$REVISION"); fi
+          else
+            args+=(--version="${TAG#v}")
+          fi
+          brew bump-formula-pr "${args[@]}" "orkward/tap/$PACKAGE"
+
+      - name: Collect formula
+        run: |
+          mkdir -p "$RUNNER_TEMP/formula"
+          cp "$(brew --repository orkward/tap)/Formula/$PACKAGE.rb" "$RUNNER_TEMP/formula/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formula
+          path: ${{ runner.temp }}/formula/
+          if-no-files-found: error
+
+  bottle:
+    needs: formula
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.runners) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: formula
+          path: ${{ runner.temp }}/formula
+
+      - name: Tap
+        run: |
+          brew tap --custom-remote orkward/tap "$GITHUB_WORKSPACE"
+          cp "$RUNNER_TEMP/formula/$PACKAGE.rb" "$(brew --repository orkward/tap)/Formula/"
+
+      - name: Build bottle
+        run: |
+          mkdir -p "$RUNNER_TEMP/bottle"
+          cd "$RUNNER_TEMP/bottle"
+          brew install --build-bottle "orkward/tap/$PACKAGE"
+          brew bottle --json --no-rebuild --root-url="$BOTTLE_ROOT" "orkward/tap/$PACKAGE"
+
+      - name: Check bottle
+        working-directory: ${{ runner.temp }}/bottle
+        run: |
+          # --build-bottle keeps every path that appeared under etc/ or var/
+          # during the build; none of our formulae install any.
+          if tar tzf ./*.bottle.tar.gz | grep '/\.bottle/'; then
+            echo "bottle picked up etc/var files" >&2
+            exit 1
+          fi
+          brew uninstall --ignore-dependencies "$PACKAGE"
+          brew install ./*.bottle.tar.gz
+          brew test "orkward/tap/$PACKAGE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bottle-${{ matrix.runner }}
+          path: ${{ runner.temp }}/bottle/
+          if-no-files-found: error
+
+  publish:
+    needs: bottle
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: formula
+          path: ${{ runner.temp }}/formula
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bottle-*
+          path: ${{ runner.temp }}/bottles
+          merge-multiple: true
 
       - name: Configure MinIO
         env:
@@ -60,30 +189,49 @@ jobs:
           : "${MINIO_ENDPOINT:?Missing MINIO_ENDPOINT variable}"
           : "${MINIO_ACCESS_KEY:?Missing MINIO_ACCESS_KEY secret}"
           : "${MINIO_SECRET_KEY:?Missing MINIO_SECRET_KEY secret}"
-          : "${BOTTLE_ROOT:?Missing BOTTLE_ROOT variable}"
-          : "${BOTTLE_TARGET:?Missing BOTTLE_TARGET variable}"
+          brew install minio-mc
           mc alias set "${BOTTLE_TARGET%%/*}" "$MINIO_ENDPOINT" \
             "$MINIO_ACCESS_KEY" "$MINIO_SECRET_KEY"
 
-      - name: Update formula and publish bottle
-        env:
-          BOTTLE_NO_PUSH: "1"
+      - name: Tap
         run: |
-          cd "$(brew --repository orkward/tap)"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          just --no-dotenv bump "$PACKAGE" "$TAG"
-          test "$(git rev-list --count "$GITHUB_SHA..HEAD")" = 1
-          test "$(git diff --name-only "$GITHUB_SHA" HEAD)" = "Formula/$PACKAGE.rb"
+          brew tap --custom-remote orkward/tap "$GITHUB_WORKSPACE"
+          cp "$RUNNER_TEMP/formula/$PACKAGE.rb" "$(brew --repository orkward/tap)/Formula/"
+
+      - name: Merge and upload bottles
+        working-directory: ${{ runner.temp }}/bottles
+        run: |
+          # brew names the local file with a double dash; the published object
+          # uses a single dash.
+          jq -r '.[].bottle.tags[] | "\(.local_filename) \(.filename)"' ./*.bottle.json > files
+          # A published formula's sha256 pins its bottle: never replace one.
+          while read -r built published; do
+            if mc stat "$BOTTLE_TARGET/$published" >/dev/null 2>&1; then
+              echo "$published is already published" >&2
+              exit 1
+            fi
+          done < files
+
+          # Without a bump the version is unchanged: keep the bottles of other tags.
+          keep_old=()
+          if [ -z "$TAG" ]; then keep_old=(--keep-old); fi
+          brew bottle --merge --write --no-commit "${keep_old[@]}" ./*.bottle.json
+
+          while read -r built published; do
+            mc cp "$built" "$BOTTLE_TARGET/$published"
+          done < files
 
       - name: Create signed commit on the selected branch
         run: |
           cd "$(brew --repository orkward/tap)"
+          test "$(git status --porcelain)" = " M Formula/$PACKAGE.rb"
+          version=$(brew info --json=v2 "orkward/tap/$PACKAGE" | jq -r '.formulae[0].versions.stable')
+          if [ -n "$TAG" ]; then message="$PACKAGE $version"; else message="$PACKAGE $version: bottles"; fi
           jq -n \
             --arg repository "$GITHUB_REPOSITORY" \
             --arg branch "$GITHUB_REF_NAME" \
             --arg head "$GITHUB_SHA" \
-            --arg message "$PACKAGE ${TAG#v}" \
+            --arg message "$message" \
             --arg path "Formula/$PACKAGE.rb" \
             --arg contents "$(base64 < "Formula/$PACKAGE.rb" | tr -d '\n')" \
             '{
