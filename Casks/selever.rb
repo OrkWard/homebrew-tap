@@ -12,14 +12,14 @@ cask "selever" do
     depends_on arch: :x86_64
   end
 
-  url "https://github.com/OrkWard/selever/releases/download/v#{version}/selever-#{version}-#{os}.tar.gz"
+  url "https://s3.orkward.dev/selever/release/#{version}/selever-#{version}-#{os}.tar.gz"
   name "selever"
   desc "Install exact toolchains and packages with shell environment updates"
   homepage "https://github.com/orkward/selever"
 
   livecheck do
-    url :url
-    strategy :github_latest
+    url "https://github.com/orkward/selever.git"
+    strategy :git
   end
 
   binary "selever"
