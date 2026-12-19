@@ -11,6 +11,8 @@ class Gx < Formula
     sha256 cellar: :any_skip_relocation, arm64_sequoia: "2ac42652bac8f67a1de4b1bc740c6a1b6da553b4f3dad5f3888f95f42467dbcd"
   end
 
+  deprecate! date: "2026-12-19", because: "has been renamed to metis", replacement_formula: "metis"
+
   depends_on "go" => :build
 
   def install
