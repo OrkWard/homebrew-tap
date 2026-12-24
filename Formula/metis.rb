@@ -5,6 +5,11 @@ class Metis < Formula
   url "https://s3.orkward.dev/src/metis-1.1.0.tar.gz"
   sha256 "e803be1b135f2d8cb2a432b284328ebac8ade9ce73085777961d48cd01b5ec7f"
 
+  bottle do
+    root_url "https://s3.orkward.dev/bottles"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "dba674f5bb3d351268b7b4bc1e12e4b562d7849b2b1df82ef7cb0e6e99a3ed59"
+  end
+
   depends_on "go" => :build
 
   def install
