@@ -7,6 +7,7 @@ class Metis < Formula
 
   bottle do
     root_url "https://s3.orkward.dev/bottles"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:   "8c2954de37938d26909fdc63c8ada4ad37c69172ffa7bf760bbe3f7f0db937fb"
     sha256 cellar: :any_skip_relocation, arm64_sequoia: "dba674f5bb3d351268b7b4bc1e12e4b562d7849b2b1df82ef7cb0e6e99a3ed59"
   end
 
