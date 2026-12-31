@@ -7,7 +7,8 @@ class MetisAgent < Formula
 
   bottle do
     root_url "https://s3.orkward.dev/bottles"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe: "5e0e7794bd0075eaada635216358787c9d0a646ac0c0f303efa08115ca84ca60"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:   "5e0e7794bd0075eaada635216358787c9d0a646ac0c0f303efa08115ca84ca60"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "9f8b77dd73d6a21758d7e3144aac3b0edde205d8f37b2e04838bcc845eaa2229"
   end
 
   depends_on "go" => :build
