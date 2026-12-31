@@ -2,8 +2,13 @@ class MetisAgent < Formula
   desc "Coding agent CLI with an inline terminal UI"
   homepage "https://s3.orkward.dev/src/"
   # Private repo, `git archive` of git.lan:gx, served next to the bottles.
-  url "https://s3.orkward.dev/src/metis-1.1.0.tar.gz"
-  sha256 "e803be1b135f2d8cb2a432b284328ebac8ade9ce73085777961d48cd01b5ec7f"
+  url "https://s3.orkward.dev/src/metis-1.1.1.tar.gz"
+  sha256 "35516edcbca65654a13fe0958063b72385a65043353719d86ad4a520e0813f5b"
+
+  bottle do
+    root_url "https://s3.orkward.dev/bottles"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe: "5e0e7794bd0075eaada635216358787c9d0a646ac0c0f303efa08115ca84ca60"
+  end
 
   depends_on "go" => :build
 
